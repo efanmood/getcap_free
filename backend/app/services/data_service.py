@@ -2,6 +2,7 @@
 数据处理服务
 """
 import asyncio
+import time
 from typing import List, Dict, Optional
 from datetime import datetime, timedelta
 import pandas as pd
@@ -191,68 +192,97 @@ class DataService(LoggerMixin):
     
     @cached("market_metrics", ttl=60)
     async def calculate_market_metrics(self) -> Dict:
-        """计算市场指标"""
+        """计算市场指标
+
+        P0-1: 只用已收盘小时线（剔除当前小时未收盘的"进行中"K 线），
+        避免整点前指标随当前小时进度漂移，保证跨币种同一口径。
+        P0-2: buy_effect/sell_effect 分母改用 |price_change|，消除负值语义反转；
+        |涨跌幅| 过小时比值爆炸，置 None（JSON null）。
+        P0-3: 新增 netflow_ratio = 4h 净流入 ÷ 当前流通市值 × 100，跨币可比。
+        所有指标（含 current_price/volume_24h）统一基于已收盘数据。
+        """
         try:
             self.log_info("开始计算市场指标...")
-            
+
             with get_db_context() as db:
                 # 获取所有活跃币种
                 symbols = db.query(Symbol).filter(Symbol.status == 'ACTIVE').all()
-                
+
                 if not symbols:
                     return {}
-                
+
+                # 当前小时起点（UTC 毫秒）：timestamp >= 该值的是进行中 K 线。
+                # 用 time.time() 取真实 epoch；datetime.utcnow().timestamp()
+                # 会把 naive 时间按本地时区解释，服务器非 UTC 时会算错。
+                current_hour_start_ms = int(time.time() // 3600) * 3600 * 1000
+
                 metrics_data = []
-                
+
                 for symbol_obj in symbols:
                     symbol = symbol_obj.symbol
-                    
-                    # 获取最近的K线数据
+
+                    # 获取最近的K线数据（多取 1 根用于剔除进行中 K 线）
                     klines = db.query(KlineData).filter(
                         KlineData.symbol == symbol
-                    ).order_by(desc(KlineData.timestamp)).limit(200).all()
-                    
+                    ).order_by(desc(KlineData.timestamp)).limit(201).all()
+
+                    # P0-1: 只保留已收盘小时线
+                    klines = [k for k in klines if k.timestamp < current_hour_start_ms]
+
                     if len(klines) < 4:
                         continue
-                    
+
                     # 计算指标
                     recent_4h = klines[:4]
-                    
-                    # 价格变化
+
+                    # 价格变化（最近收盘价 vs 4 小时前收盘价）
                     price_change = 0
                     if klines[3].close != 0:
                         price_change = 100 * (klines[0].close - klines[3].close) / klines[3].close
-                    
+
                     # 4小时资金流入
                     delta_4h = sum(k.delta for k in recent_4h)
-                    
+
                     # 4小时总价值
                     total_value_4h = sum(k.value for k in recent_4h)
-                    
+
                     # 引力指标
                     yinli = 0
                     if total_value_4h != 0:
                         yinli = sum(k.buy_amount for k in recent_4h) / total_value_4h
-                    
+
                     # 资金效能
                     effect_delta = delta_4h * price_change if price_change != 0 else 0
-                    
-                    # 买入效果
-                    buy_effect = 0
-                    if price_change != 0:
-                        buy_effect = sum(k.buy_amount for k in recent_4h) / price_change
-                    
+
+                    # P0-2: 买入/卖出效果（每 1% 价格变动的主动买/卖额，恒为正，
+                    # 按涨跌方向自行解读：涨势中 buy_effect=拉升成本、sell_effect=抛压；
+                    # 跌势中 buy_effect=抄底强度、sell_effect=砸盘强度）
+                    total_buy_4h = sum(k.buy_amount for k in recent_4h)
+                    total_sell_4h = sum(k.sell_amount for k in recent_4h)
+                    if abs(price_change) >= 0.05:
+                        buy_effect = total_buy_4h / abs(price_change)
+                        sell_effect = total_sell_4h / abs(price_change)
+                    else:
+                        buy_effect = None
+                        sell_effect = None
+
+                    # P0-3: 市值归一化净流（%）
+                    market_cap = klines[0].value if klines[0].value else 0
+                    netflow_ratio = delta_4h / market_cap * 100 if market_cap else None
+
                     metrics_data.append({
                         'symbol': symbol,
                         'yinli': yinli * 1000,  # 放大1000倍显示
                         'delta_4h': delta_4h,
                         'effect_delta': effect_delta,
                         'buy_effect': buy_effect,
+                        'sell_effect': sell_effect,
+                        'netflow_ratio': netflow_ratio,
                         'price_change': price_change,
                         'current_price': klines[0].close,
                         'volume_24h': sum(k.amount for k in klines[:24]) if len(klines) >= 24 else 0
                     })
-                
+
                 # 按delta_4h排序
                 metrics_data.sort(key=lambda x: x['delta_4h'])
                 
