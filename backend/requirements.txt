@@ -1,0 +1,18 @@
+# 依赖清单（放宽版本下限以兼容 Python 3.11 ~ 3.13；
+# 平台 pixi 环境已预装 fastapi/uvicorn/pydantic/pydantic-settings/httpx/rich/psycopg，
+# pip 只补装缺失项，不会覆盖 conda 管理的包）
+fastapi>=0.104.1
+uvicorn>=0.24.0
+websockets>=12.0
+sqlalchemy>=2.0.23
+pydantic>=2.5.0
+pydantic-settings>=2.1.0
+redis>=5.0.1
+python-binance>=1.0.19
+pandas>=2.2.3
+numpy>=2.1.0
+structlog>=23.2.0
+rich>=13.7.0
+httpx>=0.25.2
+schedule>=1.2.0
+aiohttp>=3.9.0

@@ -1,0 +1,40 @@
+# ===== getcap_free 单应用部署版 =====
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# 运行时产物（SQLite 及其 WAL 伴生文件、日志）
+*.db
+*.db-shm
+*.db-wal
+backend/logs/
+*.log
+
+# 前端构建产物与依赖（backend/app/static 由 build_frontend.sh 生成，
+# 部署前先运行: bash build_frontend.sh）
+frontend/node_modules/
+frontend/dist/
+backend/app/static/
+
+# 环境变量（真实 .env 只存在于部署服务器）
+.env
+.env.*
+!.env.example
+!**/.env.example
+
+# 自动生成的前端类型声明
+# frontend/auto-imports.d.ts
+# frontend/components.d.ts
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# 打包残留
+*.tar.gz
+deploy.tar.gz
