@@ -38,3 +38,6 @@ Thumbs.db
 # 打包残留
 *.tar.gz
 deploy.tar.gz
+
+# 本地部署脚本（内含 SSH 凭据，严禁入库）
+.deploy/
